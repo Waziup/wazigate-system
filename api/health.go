@@ -1,13 +1,13 @@
 package api
 
 import (
-	// "fmt"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
-
-	// "strconv"
 
 	// "github.com/wasmup/metrics"
 
@@ -103,13 +103,11 @@ func ResourceUsage(resp http.ResponseWriter, req *http.Request, params routing.P
 		"used":  "",
 	}
 
-	outc, err := exeCmd("free | grep Mem")
-	if err == nil {
-		mres := strings.Fields(outc)
-		if len(mres) >= 3 {
-			mem_usage["total"] = mres[1]
-			mem_usage["used"] = mres[2]
-		}
+	if total, used, err := memUsage(); err == nil {
+		mem_usage["total"] = strconv.FormatUint(total, 10)
+		mem_usage["used"] = strconv.FormatUint(used, 10)
+	} else {
+		log.Printf("[ERR  ] reading memory usage: %s", err.Error())
 	}
 
 	//
@@ -131,6 +129,53 @@ func ResourceUsage(resp http.ResponseWriter, req *http.Request, params routing.P
 	}
 
 	resp.Write([]byte(outJson))
+}
+
+// memUsage returns the total and the used memory in KiB, the unit "free"
+// printed, which the dashboard divides by 1024 for MB.
+//
+// It reads /proc/meminfo instead of running "free": the container is based on
+// debian:trixie-slim, which has no procps (ubuntu:22.04 had it), and reading
+// the file needs no extra process. /proc/meminfo in the container shows the
+// host's memory, exactly what "free" showed.
+//
+// used = MemTotal - MemAvailable, the same as "free" from procps 4. Kernels
+// older than 3.14 have no MemAvailable; MemFree + Buffers + Cached is the
+// estimate "free" used there.
+func memUsage() (total, used uint64, err error) {
+	data, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0, 0, err
+	}
+	return parseMeminfo(string(data))
+}
+
+// parseMeminfo does the work of memUsage on the content of /proc/meminfo.
+func parseMeminfo(data string) (total, used uint64, err error) {
+	fields := map[string]uint64{}
+	for _, line := range strings.Split(data, "\n") {
+		// e.g. "MemAvailable:    3046524 kB"
+		parts := strings.Fields(line)
+		if len(parts) < 2 {
+			continue
+		}
+		if v, err := strconv.ParseUint(parts[1], 10, 64); err == nil {
+			fields[strings.TrimSuffix(parts[0], ":")] = v
+		}
+	}
+
+	total, ok := fields["MemTotal"]
+	if !ok || total == 0 {
+		return 0, 0, fmt.Errorf("no MemTotal in /proc/meminfo")
+	}
+	available, ok := fields["MemAvailable"]
+	if !ok {
+		available = fields["MemFree"] + fields["Buffers"] + fields["Cached"]
+	}
+	if available > total {
+		available = total
+	}
+	return total, total - available, nil
 }
 
 //
