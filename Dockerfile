@@ -1,47 +1,36 @@
-# FROM waziup/node-sass:14 AS ui
+# Pinned to an exact patch, and to trixie to match wazigate-lora and the runtime
+# stage below. 1.25-bookworm was a floating patch tag -- the same hazard class as
+# the golang:trixie that silently moved mid-build. CGO is off, so the builder
+# distro does not affect the output binary. go.mod declares go 1.16 and carries
+# no toolchain directive, so the language version is unchanged by this bump.
+FROM golang:1.26.6-trixie AS bin
 
-# ARG MODE=prod
-
-# WORKDIR /app/
-
-# COPY ui/package.json /app/
-# RUN npm i
-
-# COPY ui/. /app
-# RUN npm run build --env $MODE
-
-################################################################################
-
-
-FROM golang:1.16-alpine AS bin
-
-ENV CGO_ENABLED=0
 ENV GO111MODULE=on
 
-RUN apk add --no-cache ca-certificates tzdata git
-
-WORKDIR /app/
-
-COPY go.mod go.sum /app/
+WORKDIR /app
+COPY go.mod ./
 RUN go mod download
+COPY . .
 
-COPY . /app
-RUN go build -ldflags "-s -w" -o wazigate-system .
+# Go's signal-based async preemption (SIGURG) can livelock under qemu-user,
+# pinning one core at 100% instead of compiling. Costs nothing natively.
+ENV GODEBUG=asyncpreemptoff=1
 
-################################################################################
+RUN CGO_ENABLED=0 go build -ldflags "-s -w" -o wazigate-system .
 
+# Aligned with the rest of the project and with the gateway OS: the ISO is now
+# Debian trixie and wazigate-lora-forwarders already ships debian:trixie-slim.
+# All of the packages below exist in trixie main. Revert to ubuntu:24.04 if
+# NetworkManager behaviour differs from what wazigate-system expects.
+FROM debian:trixie-slim
 
-FROM alpine:latest AS app
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl iw gawk tzdata network-manager network-manager-openvpn \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /usr/share/doc /usr/share/man
 
-RUN apk add --no-cache iw gawk ca-certificates tzdata curl
 
 WORKDIR /app/
-
-# COPY --from=ui /app/node_modules/react/umd ui/node_modules/react/umd
-# COPY --from=ui /app/node_modules/react-dom/umd ui/node_modules/react-dom/umd
-# COPY --from=ui /app/index.html /app/dev.html /app/favicon.ico ui/
-# COPY --from=ui /app/dist ui/dist
-# COPY --from=ui /app/icons ui/icons
 
 COPY docs /app/docs
 
