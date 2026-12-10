@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/Wifx/gonetworkmanager"
@@ -507,18 +508,30 @@ func ConnectVPN( conn gonetworkmanager.Connection) error {
 func ImportVPN(configFile string) (gonetworkmanager.Connection, error) {
 	log.Println("Importing VPN profile...")
 
-	err := runCmd("VPN profile imported","connection", "import", "type", "openvpn", "file", configFile)
-	if err !=nil {
+	err := runCmd("VPN profile imported", "connection", "import", "type", "openvpn", "file", configFile)
+	if err != nil {
 		return nil, err
 	}
 
-	connID := strings.TrimSuffix(configFile, ".ovpn")
+	// Ensure extracted .pem certificates are readable by the host's nm-openvpn user on Debian Trixie
+	certDir := "/root/.local/share/networkmanagement/certificates/nm-openvpn"
+	_ = os.Chmod("/root/.local/share/networkmanagement/certificates", 0755)
+	_ = os.Chmod(certDir, 0755)
+	if pemFiles, globErr := filepath.Glob(filepath.Join(certDir, "*.pem")); globErr == nil {
+		for _, f := range pemFiles {
+			if chmodErr := os.Chmod(f, 0644); chmodErr != nil {
+				log.Printf("Warning: failed to chmod %s: %v", f, chmodErr)
+			}
+		}
+	}
+
+	connID := strings.TrimSuffix(filepath.Base(configFile), ".ovpn")
 	conn, exists, err := VpnProfileExists(connID)
 	if err != nil {
 		return nil, fmt.Errorf("failed checking VPN profile: %v", err)
 	}
 	if !exists {
-		return nil, fmt.Errorf("VPN profile %s not found after import",connID)
+		return nil, fmt.Errorf("VPN profile %s not found after import", connID)
 	}
 	if err := ConfigureVPN(connID); err != nil {
 		return nil, err
