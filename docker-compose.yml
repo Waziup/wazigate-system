@@ -17,6 +17,7 @@ services:
       - /sys/class/net:/sys/class/net:ro
       - /etc/openvpn:/etc/openvpn
       - /root/.cert/nm-openvpn:/root/.cert/nm-openvpn
+      - /root/.local/share/networkmanagement/certificates:/root/.local/share/networkmanagement/certificates:rw
       - /run/NetworkManager:/run/NetworkManager
     privileged: true
     network_mode: host
