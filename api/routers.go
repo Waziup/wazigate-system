@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"log"
 	"net"
 	"net/http"
@@ -86,8 +87,26 @@ func setupRouter() *routing.Router {
 	return router
 }
 
-// ListenAndServeHTTP serves the APIs and the UI.
+// ListenAndServeHTTP serves the APIs and the UI, blocking until the server
+// stops. It is kept for callers that do not need to stop the server
+// themselves; main() uses ListenAndServeHTTPAsync instead so it can shut it
+// down gracefully.
 func ListenAndServeHTTP() {
+
+	server, err := ListenAndServeHTTPAsync()
+	if err != nil {
+		log.Fatal("Listen error:", err)
+	}
+
+	if err := <-server.ServeErr(); err != http.ErrServerClosed {
+		log.Fatal("Server error:", err)
+	}
+}
+
+// ListenAndServeHTTPAsync binds the Waziapp unix socket and starts serving in
+// the background. It blocks until the host is ready, then returns the running
+// server so the caller can Shutdown() it to stop gracefully.
+func ListenAndServeHTTPAsync() (*HTTPServer, error) {
 
 	// Wait for the host to come up before sending any command
 	for {
@@ -98,24 +117,44 @@ func ListenAndServeHTTP() {
 		time.Sleep(5 * time.Second)
 	}
 
-	router := setupRouter()
-
-	server := http.Server{
-		Handler: router,
-	}
-
 	cleanupSocket()
 	l, err := net.Listen("unix", waziappProxy) // unix-socket for deploy mode on RPI
 	//l, err := net.Listen("tcp", ":8082") // tcp for debug mode on RPI
 	if err != nil {
-		log.Fatal("Listen error:", err)
+		return nil, err
 	}
-	defer cleanupSocket()
+
+	server := &HTTPServer{
+		server: &http.Server{Handler: setupRouter()},
+		errs:   make(chan error, 1),
+	}
 
 	log.Printf("[     ] Listening on 'unix:%s' ...", waziappProxy)
-	if err := server.Serve(l); err != http.ErrServerClosed {
-		log.Fatal("Server error:", err)
-	}
+	go func() {
+		server.errs <- server.server.Serve(l)
+	}()
+
+	return server, nil
+}
+
+// HTTPServer is the API/UI HTTP server together with the error channel of its
+// serving goroutine.
+type HTTPServer struct {
+	server *http.Server
+	errs   chan error
+}
+
+// ServeErr returns the channel that receives the result of Serve once the
+// server stops (http.ErrServerClosed after Shutdown).
+func (s *HTTPServer) ServeErr() <-chan error {
+	return s.errs
+}
+
+// Shutdown gracefully stops the server, waiting for inflight requests.
+func (s *HTTPServer) Shutdown(ctx context.Context) error {
+	err := s.server.Shutdown(ctx)
+	cleanupSocket()
+	return err
 }
 
 func cleanupSocket() {
