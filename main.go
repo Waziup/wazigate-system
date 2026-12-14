@@ -6,9 +6,13 @@
 package main
 
 import (
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	_ "embed"
 
@@ -31,7 +35,24 @@ func main() {
 
 	log.Println("[SETUP] Setup completed successfully.")
 
-	api.ListenAndServeHTTP()
+	// Start the power/D-Bus monitor before serving the API so that boot state
+	// and service telemetry are captured from the very beginning. Telemetry is
+	// posted to the local gateway API at /devices/:device_id/events.
+	buf := nm.NewEventBuffer(getGatewayID())
+	monitor := nm.NewSystemMonitor(buf)
+	monitor.Start()
+
+	// Serve the APIs and the UI in the background; ListenAndServeHTTPAsync
+	// blocks until the host is ready, then serves in its own goroutine and hands
+	// back the server so it can be stopped gracefully below.
+	srv, err := api.ListenAndServeHTTPAsync()
+	if err != nil {
+		log.Fatalf("[ERR  ] API server failed to start: %v", err)
+	}
+
+	// Block until the gateway is asked to shut down (OS signal or D-Bus
+	// PrepareForShutdown), then stop the API server and the monitor.
+	monitor.Shutdown(srv)
 }
 
 var setup = []func() error{
@@ -84,6 +105,24 @@ func getWaziappFolder() string {
 }
 
 var packageJSONFile = filepath.Join(waziappFolder, "package.json")
+
+// getGatewayID asks the local gateway API for the device id and falls back to
+// the hostname when the API is not up yet.
+func getGatewayID() string {
+	client := &http.Client{ Timeout: 5 * time.Second }
+	resp, err := client.Get("http://localhost/device/id")
+	if err == nil {
+		defer resp.Body.Close()
+		if body, err := io.ReadAll(resp.Body); err == nil {
+			id := strings.Trim(strings.TrimSpace(string(body)), `"`)
+			if id != "" {
+				return id
+			}
+		}
+	}
+	host, _ := os.Hostname()
+	return host
+}
 
 func movePackageJSON() error {
 	if err := os.WriteFile(packageJSONFile, packageJSON, 0777); err != nil {
