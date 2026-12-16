@@ -110,7 +110,7 @@ var packageJSONFile = filepath.Join(waziappFolder, "package.json")
 // the hostname when the API is not up yet.
 func getGatewayID() string {
 	client := &http.Client{ Timeout: 5 * time.Second }
-	resp, err := client.Get("http://localhost/device/id")
+	resp, err := client.Get("http://wazigate-edge/device/id")
 	if err == nil {
 		defer resp.Body.Close()
 		if body, err := io.ReadAll(resp.Body); err == nil {
