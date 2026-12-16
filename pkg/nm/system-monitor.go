@@ -67,7 +67,7 @@ type EventBuffer struct {
 // Events are delivered to the gateway's own API, so no authentication token
 // is needed; the device id identifies the gateway.
 func eventsURL(gatewayID string) string {
-	return "http://localhost/devices/" + url.PathEscape(gatewayID) + "/events"
+	return "http://wazigate-edge/devices/" + url.PathEscape(gatewayID) + "/events"
 }
 
 // NewEventBuffer creates a telemetry buffer that delivers batches to the local
